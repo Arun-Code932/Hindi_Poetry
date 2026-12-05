@@ -40,8 +40,11 @@ def _headers():
     return {"x-goog-api-key": key, "Content-Type": "application/json"}
 
 
-def _post(path, body):
-    r = requests.post(f"{API}/{path}", headers=_headers(), json=body, timeout=60)
+def _post(path, body, timeout=30):
+    try:
+        r = requests.post(f"{API}/{path}", headers=_headers(), json=body, timeout=timeout)
+    except requests.RequestException as e:
+        raise GeminiError(f"Network problem calling {path.split(':')[0]}: {type(e).__name__}")
     if r.status_code != 200:
         raise GeminiError(f"Gemini API error {r.status_code}: {r.text[:300]}")
     return r.json()
@@ -83,7 +86,7 @@ def _candidates():
         e = [n for n in names("embedContent") if "embedding" in n]
         e = sorted([n for n in e if not any(b in n for b in BAD_WORDS)] or e, reverse=True)
         g = [n for n in names("generateContent") if re.fullmatch(r"gemini-\d+(\.\d+)?-flash(-lite)?", n)]
-        g = sorted(g, key=lambda n: (_version(n), "lite" not in n), reverse=True)
+        g = sorted(g, key=lambda n: ("lite" in n, _version(n)), reverse=True)
         emb += [n for n in e if n not in emb]
         gen += [n for n in g if n not in gen]
     if not emb or not gen:
@@ -143,12 +146,12 @@ def build_store():
 
 def _generate(prompt):
     last = None
-    for name in _candidates()[1]:
+    for name in _candidates()[1][:4]:
         try:
             j = _post(f"models/{name}:generateContent", {
                 "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}})
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 800, "responseMimeType": "application/json"}}, timeout=25)
             parts = j["candidates"][0]["content"]["parts"]
             return "".join(p.get("text", "") for p in parts), name
         except (GeminiError, KeyError, IndexError) as e:
